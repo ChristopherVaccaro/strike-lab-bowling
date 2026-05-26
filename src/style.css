@@ -1,0 +1,390 @@
+:root {
+  font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  color: #f7f3e9;
+  background: #101319;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+}
+
+button {
+  font: inherit;
+}
+
+#game-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: #11161f;
+  touch-action: none;
+}
+
+#hud,
+#menu {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+}
+
+#hud {
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  gap: 12px;
+  padding: 16px;
+}
+
+.topbar {
+  display: grid;
+  grid-template-columns: minmax(260px, auto) 1fr minmax(240px, auto);
+  gap: 12px;
+  align-items: start;
+}
+
+.panel {
+  pointer-events: auto;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(14, 18, 26, 0.76);
+  backdrop-filter: blur(12px);
+  border-radius: 8px;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.22);
+}
+
+.brand {
+  padding: 12px 14px;
+}
+
+.brand h1,
+.brand p,
+.career h2,
+.shot h2,
+.shop h2,
+.result h2 {
+  margin: 0;
+}
+
+.brand h1 {
+  font-size: clamp(20px, 3vw, 34px);
+  line-height: 1;
+  letter-spacing: 0;
+}
+
+.brand p {
+  margin-top: 6px;
+  color: #d5d9df;
+  font-size: 13px;
+}
+
+.scorecard {
+  display: grid;
+  grid-template-columns: repeat(10, minmax(42px, 1fr));
+  gap: 4px;
+  min-width: min(100%, 520px);
+  justify-self: center;
+  padding: 8px;
+}
+
+.practice-board {
+  justify-self: center;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(70px, 1fr));
+  gap: 8px;
+  min-width: min(100%, 520px);
+  padding: 10px;
+}
+
+.practice-board div {
+  min-height: 46px;
+  display: grid;
+  align-content: center;
+  gap: 3px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.08);
+  padding: 7px 9px;
+}
+
+.practice-board span {
+  color: #aeb6c1;
+  font-size: 10px;
+}
+
+.practice-board strong {
+  color: #f7f3e9;
+  font-size: 18px;
+}
+
+.frame {
+  min-height: 52px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 6px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.frame.active {
+  outline: 2px solid #ffd166;
+  outline-offset: 1px;
+}
+
+.frame-label {
+  height: 16px;
+  display: grid;
+  place-items: center;
+  font-size: 10px;
+  color: #aeb6c1;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.rolls {
+  height: 18px;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.rolls span {
+  display: grid;
+  place-items: center;
+  font-size: 11px;
+  border-left: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.rolls span:first-child {
+  border-left: 0;
+}
+
+.frame-score {
+  height: 18px;
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.career {
+  display: grid;
+  gap: 6px;
+  padding: 12px;
+  min-width: 240px;
+}
+
+.career h2,
+.shot h2,
+.shop h2,
+.result h2 {
+  font-size: 13px;
+  color: #f7f3e9;
+}
+
+.stat-line {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  color: #d5d9df;
+  font-size: 12px;
+}
+
+.nav-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.shot {
+  align-self: end;
+  justify-self: start;
+  width: min(42vw, 430px);
+  padding: 12px;
+  display: grid;
+  gap: 8px;
+}
+
+.shot-hint {
+  margin: -4px 0 0;
+  color: #d5d9df;
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.meters {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.meter {
+  display: grid;
+  gap: 4px;
+  color: #d5d9df;
+  font-size: 11px;
+}
+
+.bar {
+  height: 10px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.fill {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, #46c2a5, #ffd166, #f07167);
+}
+
+.button-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.button-row button,
+.nav-row button,
+.shop button,
+.result button {
+  min-height: 36px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 8px;
+  background: #e8b75f;
+  color: #181512;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.button-row button.secondary,
+.nav-row button.secondary,
+.shop button.secondary,
+.result button.secondary {
+  background: rgba(255, 255, 255, 0.1);
+  color: #f7f3e9;
+}
+
+#menu {
+  display: grid;
+  place-items: center;
+  padding: 24px;
+}
+
+#menu:empty {
+  display: none;
+}
+
+.modal {
+  pointer-events: auto;
+  width: min(92vw, 880px);
+  max-height: min(92vh, 780px);
+  overflow: auto;
+  padding: 18px;
+}
+
+.menu-grid {
+  display: grid;
+  grid-template-columns: 1fr minmax(260px, 340px);
+  gap: 16px;
+}
+
+.lead {
+  color: #d5d9df;
+  line-height: 1.5;
+}
+
+.mode-grid,
+.ball-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 10px;
+}
+
+.mode-card,
+.ball-card {
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 8px;
+  padding: 12px;
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.mode-card h3,
+.ball-card h3 {
+  margin: 0 0 8px;
+  font-size: 15px;
+}
+
+.mode-card p,
+.ball-card p {
+  margin: 0;
+  color: #d5d9df;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.shop {
+  display: grid;
+  gap: 10px;
+}
+
+.ball-card.equipped {
+  outline: 2px solid #46c2a5;
+}
+
+.toast {
+  position: fixed;
+  left: 50%;
+  top: 72px;
+  transform: translateX(-50%);
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: rgba(15, 20, 30, 0.9);
+  color: #f7f3e9;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 160ms ease;
+}
+
+.toast.visible {
+  opacity: 1;
+}
+
+@media (max-width: 860px) {
+  #hud {
+    padding: 10px;
+  }
+
+  .topbar,
+  .menu-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .scorecard {
+    order: 2;
+    grid-template-columns: repeat(5, minmax(42px, 1fr));
+  }
+
+  .career {
+    min-width: 0;
+  }
+
+  .meters {
+    grid-template-columns: 1fr;
+  }
+
+  .shot {
+    justify-self: stretch;
+    width: 100%;
+  }
+}

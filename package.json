@@ -1,0 +1,19 @@
+{
+  "name": "strike-lab-bowling",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "build": "vite build",
+    "preview": "vite preview --host 127.0.0.1"
+  },
+  "dependencies": {
+    "@dimforge/rapier3d-compat": "^0.17.3",
+    "three": "^0.164.1"
+  },
+  "devDependencies": {
+    "vite": "^5.2.0",
+    "playwright": "^1.44.0"
+  }
+}
