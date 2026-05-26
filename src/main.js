@@ -143,6 +143,12 @@ const state = {
     pointerActive: false,
     pointerId: null,
     pointerStartX: 0,
+    pointerStartY: 0,
+    pointerStartTime: 0,
+    pointerLastX: 0,
+    pointerLastY: 0,
+    pointerLastTime: 0,
+    pointerType: '',
   },
 };
 
@@ -797,9 +803,11 @@ function setupInput() {
 
   canvas.addEventListener('pointermove', (event) => {
     if (state.mode !== 'aim' && state.mode !== 'charging') return;
-    updateAimFromPointer(event);
     if (state.input.pointerActive) {
+      recordPointer(event);
       updateHookFromPointer(event);
+    } else {
+      updateAimFromPointer(event);
     }
   });
 
@@ -811,7 +819,11 @@ function setupInput() {
     state.input.pointerActive = true;
     state.input.pointerId = event.pointerId;
     state.input.pointerStartX = event.clientX;
-    canvas.setPointerCapture?.(event.pointerId);
+    state.input.pointerStartY = event.clientY;
+    state.input.pointerStartTime = performance.now();
+    state.input.pointerType = event.pointerType || 'mouse';
+    recordPointer(event);
+    safeSetPointerCapture(event);
     updateAimFromPointer(event);
     state.input.charge = true;
   });
@@ -819,12 +831,14 @@ function setupInput() {
   canvas.addEventListener('pointerup', (event) => {
     if (!state.input.pointerActive || state.input.pointerId !== event.pointerId) return;
     event.preventDefault();
-    updateAimFromPointer(event);
+    recordPointer(event);
     updateHookFromPointer(event);
+    applyTouchSwipePower(event);
     state.input.pointerActive = false;
     state.input.pointerId = null;
+    state.input.pointerType = '';
     state.input.charge = false;
-    canvas.releasePointerCapture?.(event.pointerId);
+    safeReleasePointerCapture(event);
     if (state.mode === 'charging' && state.input.chargeWasDown) {
       launchBall();
       state.input.chargeWasDown = false;
@@ -836,6 +850,7 @@ function setupInput() {
       state.input.pointerActive = false;
       state.input.pointerId = null;
       state.input.charge = false;
+      state.input.pointerType = '';
     }
   });
 
@@ -844,7 +859,7 @@ function setupInput() {
     if (event.target === canvas) return;
     if (state.mode !== 'aim' && state.mode !== 'charging') return;
     if (!state.input.pointerActive || isUiPointerTarget(event.target)) return;
-    updateAimFromPointer(event);
+    recordPointer(event);
     updateHookFromPointer(event);
   });
 
@@ -858,6 +873,10 @@ function setupInput() {
     state.input.pointerActive = true;
     state.input.pointerId = event.pointerId;
     state.input.pointerStartX = event.clientX;
+    state.input.pointerStartY = event.clientY;
+    state.input.pointerStartTime = performance.now();
+    state.input.pointerType = event.pointerType || 'mouse';
+    recordPointer(event);
     updateAimFromPointer(event);
     state.input.charge = true;
   });
@@ -867,16 +886,40 @@ function setupInput() {
     if (!state.input.pointerActive || state.input.pointerId !== event.pointerId) return;
     if (isUiPointerTarget(event.target) && state.mode !== 'charging') return;
     event.preventDefault();
-    updateAimFromPointer(event);
+    recordPointer(event);
     updateHookFromPointer(event);
+    applyTouchSwipePower(event);
     state.input.pointerActive = false;
     state.input.pointerId = null;
+    state.input.pointerType = '';
     state.input.charge = false;
     if (state.mode === 'charging' && state.input.chargeWasDown) {
       launchBall();
       state.input.chargeWasDown = false;
     }
   });
+}
+
+function recordPointer(event) {
+  state.input.pointerLastX = event.clientX;
+  state.input.pointerLastY = event.clientY;
+  state.input.pointerLastTime = performance.now();
+}
+
+function safeSetPointerCapture(event) {
+  try {
+    canvas.setPointerCapture?.(event.pointerId);
+  } catch {
+    // Synthetic touch tests and some browser edge cases can lack an active pointer.
+  }
+}
+
+function safeReleasePointerCapture(event) {
+  try {
+    canvas.releasePointerCapture?.(event.pointerId);
+  } catch {
+    // The pointer may already be released by the browser.
+  }
 }
 
 function updateAimFromPointer(event) {
@@ -894,9 +937,25 @@ function isUiPointerTarget(target) {
 
 function updateHookFromPointer(event) {
   const rect = canvas.getBoundingClientRect();
-  const drag = (event.clientX - state.input.pointerStartX) / Math.max(1, rect.width * 0.18);
+  const dragScale = state.input.pointerType === 'touch' ? 0.3 : 0.22;
+  const drag = (event.clientX - state.input.pointerStartX) / Math.max(1, rect.width * dragScale);
   state.hook = clamp(drag, -HOOK_LIMIT, HOOK_LIMIT);
   hudDirty = true;
+}
+
+function applyTouchSwipePower(event) {
+  if (state.input.pointerType === 'mouse') return;
+  const rect = canvas.getBoundingClientRect();
+  const upwardDistance = state.input.pointerStartY - event.clientY;
+  const elapsed = Math.max(90, performance.now() - state.input.pointerStartTime);
+  const upwardVelocity = Math.max(0, upwardDistance / elapsed) * 1000;
+  const distancePower = clamp(upwardDistance / Math.max(1, rect.height * 0.24), 0, 1);
+  const velocityPower = clamp(upwardVelocity / 1350, 0, 1);
+  const swipePower = clamp(distancePower * 0.5 + velocityPower * 0.5, 0, 1);
+  if (swipePower > 0.08) {
+    state.power = clamp(0.14 + swipePower * 0.86, 0.14, MAX_POWER);
+    hudDirty = true;
+  }
 }
 
 function loop(time) {
@@ -1801,11 +1860,10 @@ function renderHud() {
     <button type="button" class="drawer-scrim ${state.ui.drawerOpen ? 'open' : ''}" data-action="drawerClose" aria-label="Close menu"></button>
     <section class="shot panel ${state.ui.shotPanelOpen ? 'open' : ''}">
       <h2>${shotLabel()}</h2>
-      <p class="shot-hint">Keyboard: A/D aim, Q/E hook, hold Space. Mouse/touch: aim on lane, hold to charge, drag sideways for hook, release. Controller: left stick, right stick, A/trigger.</p>
+      <p class="shot-hint">Keyboard: A/D aim, Q/E hook, hold Space. Touch: touch lane to aim, drag sideways for hook, swipe up to set speed and release.</p>
       <div class="meters">
         ${renderMeter('Power', state.power)}
         ${renderMeter('Hook', (state.hook + 1) / 2)}
-        ${renderMeter('Pins', state.currentPinfall / 10)}
       </div>
     </section>
     <div class="toast ${state.message ? 'visible' : ''}">${escapeHtml(state.message)}</div>
@@ -1983,7 +2041,7 @@ function showMenu() {
       <div class="menu-grid">
         <div>
           <h1>Strike Lab Bowling</h1>
-          <p class="lead">Line up, charge the release, shape the hook, and build a bowler over repeat games. Keyboard: arrows or A/D, Q/E hook, hold Space. Mouse or touch: aim on the lane, hold to charge, drag sideways for hook, release. Controller: left stick, right stick, A or trigger.</p>
+          <p class="lead">Line up, charge the release, shape the hook, and build a bowler over repeat games. Keyboard: arrows or A/D, Q/E hook, hold Space. Touch: aim on the lane, drag sideways for hook, swipe up to set speed and release. Controller: left stick, right stick, A or trigger.</p>
           <div class="mode-grid">
             <article class="mode-card">
               <h3>Career Game</h3>
@@ -2345,7 +2403,7 @@ function renderGameToText() {
     },
     controls: {
       keyboard: 'A/D or arrows aim; Q/E hook; hold and release Space to bowl.',
-      mouse: 'Move over lane to aim; hold left button to charge; drag sideways for hook; release to bowl.',
+      mouse: 'Move over lane to aim; hold left button to charge; drag sideways for hook; release to bowl. Touch can swipe up for power.',
       controller: 'Left stick aims; right stick sets hook; A or trigger charges and releases.',
     },
     ball: {

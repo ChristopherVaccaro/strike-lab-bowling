@@ -270,7 +270,7 @@ button {
 
 .meters {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(2, 1fr);
   gap: 8px;
 }
 
@@ -538,7 +538,7 @@ button {
   }
 
   .meters {
-    grid-template-columns: 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 6px;
   }
 
@@ -550,11 +550,11 @@ button {
     z-index: 7;
     justify-self: auto;
     width: auto;
-    padding: 10px;
+    padding: 9px;
     gap: 7px;
     transform: translateY(calc(100% + 86px));
     transition: transform 180ms ease;
-    max-height: min(32vh, 210px);
+    max-height: min(24vh, 160px);
     overflow: auto;
   }
 
@@ -573,7 +573,7 @@ button {
   }
 
   .bar {
-    height: 12px;
+    height: 14px;
   }
 
   .nav-row {
