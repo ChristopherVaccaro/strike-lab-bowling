@@ -124,7 +124,12 @@ const state = {
   returnStart: { x: 0, y: 0.2, z: 0 },
   strikeEffectTime: 0,
   impactEffectTime: 0,
+  bumperEffectTime: 0,
   rollSoundTime: 0,
+  ui: {
+    drawerOpen: false,
+    shotPanelOpen: false,
+  },
   message: '',
   messageTimer: 0,
   input: {
@@ -165,6 +170,7 @@ let returnBallMesh;
 let strikeBurst;
 let ballTrail = [];
 let impactFlashMesh;
+let kidBumperMeshes = [];
 let audio;
 let lastTime = 0;
 let running = true;
@@ -319,6 +325,23 @@ function setupObjects() {
     rail.castShadow = true;
     rail.receiveShadow = true;
     scene.add(rail);
+  }
+
+  const bumperMaterial = new THREE.MeshStandardMaterial({
+    color: 0xffd166,
+    emissive: 0xf0a33a,
+    emissiveIntensity: 0.18,
+    roughness: 0.28,
+    metalness: 0.08,
+  });
+  for (const x of [-LANE.width / 2 - 0.08, LANE.width / 2 + 0.08]) {
+    const bumper = new THREE.Mesh(new THREE.CapsuleGeometry(0.12, LANE.length - 2.8, 8, 18), bumperMaterial.clone());
+    bumper.rotation.x = Math.PI / 2;
+    bumper.position.set(x, 0.22, LANE.centerZ - 0.8);
+    bumper.castShadow = true;
+    bumper.visible = state.career.kidMode;
+    kidBumperMeshes.push(bumper);
+    scene.add(bumper);
   }
 
   const foulLine = new THREE.Mesh(
@@ -917,6 +940,7 @@ function step(dt) {
 
   updateStrikeEffects(dt);
   updateShotEffects(dt);
+  updateKidBumpers(dt);
 
   world.timestep = dt;
   world.step();
@@ -991,6 +1015,7 @@ function launchBall() {
   state.launched = true;
   state.charging = false;
   state.mode = 'rolling';
+  state.ui.shotPanelOpen = false;
   state.rollTime = 0;
   state.settleTime = 0;
   state.impactBoosted = false;
@@ -1057,6 +1082,19 @@ function updateRolling(dt) {
 }
 
 function updateGutterState(pos, vel) {
+  if (state.career.kidMode) {
+    const bumperLine = LANE.width / 2 - 0.16;
+    if (Math.abs(pos.x) > bumperLine && pos.z > LANE.pinZ + 0.65) {
+      const side = Math.sign(pos.x || vel.x || 1);
+      ballBody.setTranslation({ x: side * bumperLine, y: Math.max(pos.y, LANE.ballY), z: pos.z }, true);
+      ballBody.setLinvel({ x: -side * Math.max(1.15, Math.abs(vel.x) * 0.82), y: 0, z: vel.z * 0.985 }, true);
+      ballBody.applyTorqueImpulse({ x: 0, y: -side * 0.32, z: side * 0.08 }, true);
+      state.bumperEffectTime = 0.55;
+      playSound('bumper', 0.75);
+    }
+    state.guttered = false;
+    return;
+  }
   const gutterLine = LANE.width / 2 + 0.16;
   if (!state.guttered && Math.abs(pos.x) > gutterLine && pos.z > LANE.pinZ + 0.65) {
     state.guttered = true;
@@ -1727,6 +1765,17 @@ function updateHelpers() {
   powerRing.material.opacity = visible ? 0.38 + state.power * 0.44 : 0.18;
 }
 
+function updateKidBumpers(dt) {
+  state.bumperEffectTime = Math.max(0, state.bumperEffectTime - dt);
+  kidBumperMeshes.forEach((bumper, index) => {
+    bumper.visible = state.career.kidMode;
+    if (!bumper.visible) return;
+    const pulse = 1 + Math.sin((0.55 - state.bumperEffectTime) * 28 + index) * 0.08 * clamp(state.bumperEffectTime / 0.55, 0, 1);
+    bumper.scale.set(pulse, 1, pulse);
+    bumper.material.emissiveIntensity = 0.18 + clamp(state.bumperEffectTime / 0.55, 0, 1) * 0.55;
+  });
+}
+
 function render() {
   renderer.render(scene, camera);
 }
@@ -1737,27 +1786,20 @@ function renderHud() {
   const score = state.regulation.score.total;
   const ball = selectedBall();
   hud.innerHTML = `
+    <div class="mobile-hud-actions">
+      <button type="button" data-action="drawer">${state.ui.drawerOpen ? 'Close' : 'Menu'}</button>
+      <button type="button" data-action="shotPanel">${state.ui.shotPanelOpen ? 'Hide' : 'Shot'}</button>
+    </div>
     <div class="topbar">
       <section class="brand panel">
         <h1>Strike Lab Bowling</h1>
         <p>${state.playMode === 'practice' ? `Practice: ${state.practice.shots} shots, best ${state.practice.best}` : `Frame ${Math.min(10, state.regulation.frameIndex + 1)} · Score ${score}`}</p>
       </section>
       ${state.playMode === 'practice' ? renderPracticeScoreboard() : renderScorecard()}
-      <section class="career panel">
-        <h2>Career</h2>
-        <div class="stat-line"><span>Level</span><strong>${state.career.level}</strong></div>
-        <div class="stat-line"><span>Coins</span><strong>${state.career.coins}</strong></div>
-        <div class="stat-line"><span>Best</span><strong>${state.career.bestScore}</strong></div>
-        <div class="stat-line"><span>Ball</span><strong>${ball.name}</strong></div>
-        <div class="nav-row">
-          <button type="button" data-action="career">Career</button>
-          <button type="button" data-action="practice" class="secondary">Practice</button>
-          <button type="button" data-action="shop" class="secondary">Shop</button>
-          <button type="button" data-action="reset" class="secondary">Reset</button>
-        </div>
-      </section>
+      ${renderStatusPanel(ball)}
     </div>
-    <section class="shot panel">
+    <button type="button" class="drawer-scrim ${state.ui.drawerOpen ? 'open' : ''}" data-action="drawerClose" aria-label="Close menu"></button>
+    <section class="shot panel ${state.ui.shotPanelOpen ? 'open' : ''}">
       <h2>${shotLabel()}</h2>
       <p class="shot-hint">Keyboard: A/D aim, Q/E hook, hold Space. Mouse/touch: aim on lane, hold to charge, drag sideways for hook, release. Controller: left stick, right stick, A/trigger.</p>
       <div class="meters">
@@ -1771,6 +1813,37 @@ function renderHud() {
   hud.querySelectorAll('button[data-action]').forEach((button) => {
     button.addEventListener('click', () => handleAction(button.dataset.action));
   });
+  hud.querySelectorAll('input[data-action]').forEach((input) => {
+    input.addEventListener('change', () => handleAction(input.dataset.action));
+  });
+}
+
+function renderStatusPanel(ball) {
+  return `
+    <section class="career panel ${state.ui.drawerOpen ? 'open' : ''}" aria-label="Game menu and settings">
+      <div class="drawer-head">
+        <h2>Career</h2>
+        <button type="button" data-action="drawerClose" class="icon-button">Close</button>
+      </div>
+      <div class="stat-line"><span>Level</span><strong>${state.career.level}</strong></div>
+      <div class="stat-line"><span>Coins</span><strong>${state.career.coins}</strong></div>
+      <div class="stat-line"><span>Best</span><strong>${state.career.bestScore}</strong></div>
+      <div class="stat-line"><span>Ball</span><strong>${ball.name}</strong></div>
+      <label class="toggle-row">
+        <span>
+          <strong>Kid Mode</strong>
+          <small>Bumpers keep shots out of the gutters.</small>
+        </span>
+        <input type="checkbox" data-action="kidMode" ${state.career.kidMode ? 'checked' : ''} />
+      </label>
+      <div class="nav-row">
+        <button type="button" data-action="career">Career</button>
+        <button type="button" data-action="practice" class="secondary">Practice</button>
+        <button type="button" data-action="shop" class="secondary">Shop</button>
+        <button type="button" data-action="reset" class="secondary">Reset</button>
+      </div>
+    </section>
+  `;
 }
 
 function renderScorecard() {
@@ -2000,8 +2073,31 @@ function wireMenuButtons() {
 }
 
 function handleAction(action) {
+  if (action === 'drawer') {
+    state.ui.drawerOpen = !state.ui.drawerOpen;
+    hudDirty = true;
+    return;
+  }
+  if (action === 'drawerClose') {
+    state.ui.drawerOpen = false;
+    hudDirty = true;
+    return;
+  }
+  if (action === 'shotPanel') {
+    state.ui.shotPanelOpen = !state.ui.shotPanelOpen;
+    hudDirty = true;
+    return;
+  }
+  if (action === 'kidMode') {
+    state.career.kidMode = !state.career.kidMode;
+    saveCareer();
+    toast(state.career.kidMode ? 'Kid Mode on' : 'Kid Mode off');
+    hudDirty = true;
+    return;
+  }
   if (action === 'career') {
     state.playMode = 'career';
+    state.ui.drawerOpen = false;
     state.regulation = createGame();
     state.lastShotPins = 0;
     state.practice.rollInRack = 0;
@@ -2013,6 +2109,7 @@ function handleAction(action) {
   }
   if (action === 'practice') {
     state.playMode = 'practice';
+    state.ui.drawerOpen = false;
     state.lastShotPins = 0;
     state.practice.rollInRack = 0;
     state.practice.firstRollPins = 0;
@@ -2022,9 +2119,11 @@ function handleAction(action) {
     shopOpen = false;
   }
   if (action === 'shop') {
+    state.ui.drawerOpen = false;
     showShop();
   }
   if (action === 'reset') {
+    state.ui.drawerOpen = false;
     resetCurrentGame();
   }
   if (action === 'close') {
@@ -2092,6 +2191,7 @@ function loadCareer() {
     bestScore: 0,
     ownedBalls: ['house'],
     equippedBall: 'house',
+    kidMode: false,
   };
   try {
     const parsed = JSON.parse(localStorage.getItem(SAVE_KEY));
@@ -2168,6 +2268,9 @@ function playSound(name, volume = 1) {
     [392, 494, 587, 784].forEach((freq, index) => {
       tone(freq, 0.16, 0.06, 'triangle', volume * 0.45, index * 0.055);
     });
+  } else if (name === 'bumper') {
+    tone(220, 0.08, 0.07, 'square', volume * 0.55);
+    tone(330, 0.08, 0.04, 'triangle', volume * 0.35, 0.04);
   }
 }
 
@@ -2259,6 +2362,7 @@ function renderGameToText() {
       level: state.career.level,
       bestScore: state.career.bestScore,
       equippedBall: state.career.equippedBall,
+      kidMode: state.career.kidMode,
     },
   };
   return JSON.stringify(payload);
