@@ -232,11 +232,11 @@ function setupScene() {
   }
 
   laneTexture = makeLaneTexture();
-  muralTexture = new THREE.TextureLoader().load('/assets/bowling_mural.png');
+  muralTexture = new THREE.TextureLoader().load('/assets/bowling_mural.webp');
   muralTexture.colorSpace = THREE.SRGBColorSpace;
-  panoramaTexture = new THREE.TextureLoader().load('/assets/bowling_center_panorama.png');
+  panoramaTexture = new THREE.TextureLoader().load('/assets/bowling_center_panorama.webp');
   panoramaTexture.colorSpace = THREE.SRGBColorSpace;
-  arcadeBackdropTexture = new THREE.TextureLoader().load('/assets/bowling_arcade_backdrop.png');
+  arcadeBackdropTexture = new THREE.TextureLoader().load('/assets/bowling_arcade_backdrop.webp');
   arcadeBackdropTexture.colorSpace = THREE.SRGBColorSpace;
 }
 
