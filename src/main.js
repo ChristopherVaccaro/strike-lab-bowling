@@ -927,7 +927,7 @@ function updateAimFromPointer(event) {
   const normalized = clamp((event.clientX - rect.left) / rect.width, 0, 1);
   const laneX = (normalized - 0.5) * (LANE.width - 0.76);
   state.aimX = clamp(laneX, -LANE.width / 2 + 0.38, LANE.width / 2 - 0.38);
-  state.aimAngle = clamp((0.5 - normalized) * 0.22, -AIM_ANGLE_LIMIT, AIM_ANGLE_LIMIT);
+  state.aimAngle = clamp((normalized - 0.5) * 0.22, -AIM_ANGLE_LIMIT, AIM_ANGLE_LIMIT);
   hudDirty = true;
 }
 
@@ -939,7 +939,8 @@ function updateHookFromPointer(event) {
   const rect = canvas.getBoundingClientRect();
   const dragScale = state.input.pointerType === 'touch' ? 0.3 : 0.22;
   const drag = (event.clientX - state.input.pointerStartX) / Math.max(1, rect.width * dragScale);
-  state.hook = clamp(drag, -HOOK_LIMIT, HOOK_LIMIT);
+  const hookLimit = state.input.pointerType === 'touch' ? 0.68 : HOOK_LIMIT;
+  state.hook = clamp(drag, -hookLimit, hookLimit);
   hudDirty = true;
 }
 
@@ -1036,11 +1037,11 @@ function updateAiming(dt) {
   const angleSpeed = 0.48 * ball.control;
   if (state.input.left) {
     state.aimX -= aimSpeed * dt;
-    state.aimAngle += angleSpeed * dt * 0.22;
+    state.aimAngle -= angleSpeed * dt * 0.22;
   }
   if (state.input.right) {
     state.aimX += aimSpeed * dt;
-    state.aimAngle -= angleSpeed * dt * 0.22;
+    state.aimAngle += angleSpeed * dt * 0.22;
   }
   if (state.input.hookLeft) state.hook = clamp(state.hook - 1.45 * dt, -HOOK_LIMIT, HOOK_LIMIT);
   if (state.input.hookRight) state.hook = clamp(state.hook + 1.45 * dt, -HOOK_LIMIT, HOOK_LIMIT);
@@ -1082,12 +1083,12 @@ function launchBall() {
   state.guttered = false;
   ballMesh.visible = true;
   if (returnBallMesh) returnBallMesh.visible = false;
-  const speed = THREE.MathUtils.lerp(10.5, 21.5, state.power) * ball.speed;
+  const speed = THREE.MathUtils.lerp(12, 24, state.power) * ball.speed;
   const side = Math.sin(state.aimAngle) * speed * 0.46;
   const forward = -Math.cos(state.aimAngle) * speed;
   ballBody.setLinvel({ x: side, y: 0, z: forward }, true);
-  ballBody.setAngvel({ x: -speed * 1.7, y: state.hook * 7.5, z: side * 1.2 }, true);
-  const torque = state.hook * ball.hook * 2.4;
+  ballBody.setAngvel({ x: -speed * 1.7, y: state.hook * 5.2, z: side * 1.2 }, true);
+  const torque = state.hook * ball.hook * 1.55;
   ballBody.applyTorqueImpulse({ x: 0, y: torque, z: -torque * 0.22 }, true);
   hudDirty = true;
 }
@@ -1105,7 +1106,7 @@ function updateRolling(dt) {
   const laneProgress = clamp((LANE.startZ - pos.z) / (LANE.startZ - LANE.pinZ), 0, 1);
   const oil = 1 - smoothstep(0.1, 0.72, laneProgress);
   const backendGrip = smoothstep(0.52, 1, laneProgress);
-  const hookForce = state.hook * ball.hook * (0.06 + backendGrip * 0.2 - oil * 0.04);
+  const hookForce = state.hook * ball.hook * (0.035 + backendGrip * 0.13 - oil * 0.025);
   if (pos.z < LANE.startZ - 1 && Math.abs(pos.x) < LANE.gutterX - 0.35) {
     ballBody.applyImpulse({ x: hookForce, y: 0, z: 0 }, true);
   }

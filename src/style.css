@@ -596,7 +596,7 @@ button {
 
 @media (max-width: 860px) and (orientation: portrait) {
   .shot {
-    top: min(34vh, 292px);
+    top: clamp(128px, 17vh, 158px);
     bottom: auto;
   }
 }
