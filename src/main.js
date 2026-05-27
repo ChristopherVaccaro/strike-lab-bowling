@@ -19,9 +19,11 @@ const LANE = {
 
 const SAVE_KEY = 'strike-lab-bowling-save-v1';
 const MAX_POWER = 1;
-const POWER_RATE = 0.92;
+const MIN_POWER = 0.18;
+const POWER_RATE = 1.12;
 const HOOK_LIMIT = 1;
 const AIM_ANGLE_LIMIT = 0.16;
+const OIL_BREAKPOINT = 0.65;
 
 const BALLS = [
   {
@@ -106,7 +108,11 @@ const state = {
   aimX: 0,
   aimAngle: 0,
   hook: 0,
+  revRate: 0,
+  spinAxis: 0,
   power: 0,
+  powerPhase: 0,
+  releaseFeedback: '',
   charging: false,
   launched: false,
   rollTime: 0,
@@ -149,6 +155,8 @@ const state = {
     pointerLastY: 0,
     pointerLastTime: 0,
     pointerType: '',
+    pointerSamples: [],
+    aimLocked: false,
   },
 };
 
@@ -161,6 +169,7 @@ let ballMesh;
 let aimLine;
 let powerRing;
 let trajectoryLine;
+let pocketHighlight;
 let pins = [];
 let pinMaterial;
 let laneTexture;
@@ -590,9 +599,25 @@ function createAimingHelpers() {
   scene.add(aimLine);
 
   const mat = new THREE.LineBasicMaterial({ color: 0xffd166, transparent: true, opacity: 0.9 });
-  const points = [new THREE.Vector3(0, 0.1, 0), new THREE.Vector3(0, 0.1, -5.2)];
+  const points = Array.from({ length: 18 }, (_, i) => new THREE.Vector3(0, 0.1, -i * 0.38));
   trajectoryLine = new THREE.Line(new THREE.BufferGeometry().setFromPoints(points), mat);
   aimLine.add(trajectoryLine);
+
+  pocketHighlight = new THREE.Group();
+  const pocketMaterial = new THREE.MeshBasicMaterial({
+    color: 0x46c2a5,
+    transparent: true,
+    opacity: 0.24,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  for (const x of [-0.2, 0.2]) {
+    const pocket = new THREE.Mesh(new THREE.RingGeometry(0.16, 0.32, 36), pocketMaterial.clone());
+    pocket.rotation.x = -Math.PI / 2;
+    pocket.position.set(x, 0.095, LANE.pinZ + 0.14);
+    pocketHighlight.add(pocket);
+  }
+  scene.add(pocketHighlight);
 
   powerRing = new THREE.Mesh(
     new THREE.TorusGeometry(0.55, 0.025, 8, 72),
@@ -805,7 +830,8 @@ function setupInput() {
     if (state.mode !== 'aim' && state.mode !== 'charging') return;
     if (state.input.pointerActive) {
       recordPointer(event);
-      updateHookFromPointer(event);
+      maybeUpdateTouchAimDuringSwipe(event);
+      updateSpinPreviewFromPointer(event);
     } else {
       updateAimFromPointer(event);
     }
@@ -822,6 +848,8 @@ function setupInput() {
     state.input.pointerStartY = event.clientY;
     state.input.pointerStartTime = performance.now();
     state.input.pointerType = event.pointerType || 'mouse';
+    state.input.pointerSamples = [];
+    state.input.aimLocked = false;
     recordPointer(event);
     safeSetPointerCapture(event);
     updateAimFromPointer(event);
@@ -832,11 +860,12 @@ function setupInput() {
     if (!state.input.pointerActive || state.input.pointerId !== event.pointerId) return;
     event.preventDefault();
     recordPointer(event);
-    updateHookFromPointer(event);
-    applyTouchSwipePower(event);
+    finalizePointerRelease(event);
     state.input.pointerActive = false;
     state.input.pointerId = null;
     state.input.pointerType = '';
+    state.input.pointerSamples = [];
+    state.input.aimLocked = false;
     state.input.charge = false;
     safeReleasePointerCapture(event);
     if (state.mode === 'charging' && state.input.chargeWasDown) {
@@ -851,6 +880,8 @@ function setupInput() {
       state.input.pointerId = null;
       state.input.charge = false;
       state.input.pointerType = '';
+      state.input.pointerSamples = [];
+      state.input.aimLocked = false;
     }
   });
 
@@ -860,7 +891,8 @@ function setupInput() {
     if (state.mode !== 'aim' && state.mode !== 'charging') return;
     if (!state.input.pointerActive || isUiPointerTarget(event.target)) return;
     recordPointer(event);
-    updateHookFromPointer(event);
+    maybeUpdateTouchAimDuringSwipe(event);
+    updateSpinPreviewFromPointer(event);
   });
 
   window.addEventListener('pointerdown', (event) => {
@@ -876,6 +908,8 @@ function setupInput() {
     state.input.pointerStartY = event.clientY;
     state.input.pointerStartTime = performance.now();
     state.input.pointerType = event.pointerType || 'mouse';
+    state.input.pointerSamples = [];
+    state.input.aimLocked = false;
     recordPointer(event);
     updateAimFromPointer(event);
     state.input.charge = true;
@@ -887,11 +921,12 @@ function setupInput() {
     if (isUiPointerTarget(event.target) && state.mode !== 'charging') return;
     event.preventDefault();
     recordPointer(event);
-    updateHookFromPointer(event);
-    applyTouchSwipePower(event);
+    finalizePointerRelease(event);
     state.input.pointerActive = false;
     state.input.pointerId = null;
     state.input.pointerType = '';
+    state.input.pointerSamples = [];
+    state.input.aimLocked = false;
     state.input.charge = false;
     if (state.mode === 'charging' && state.input.chargeWasDown) {
       launchBall();
@@ -904,6 +939,8 @@ function recordPointer(event) {
   state.input.pointerLastX = event.clientX;
   state.input.pointerLastY = event.clientY;
   state.input.pointerLastTime = performance.now();
+  state.input.pointerSamples.push({ x: event.clientX, y: event.clientY, t: state.input.pointerLastTime });
+  if (state.input.pointerSamples.length > 18) state.input.pointerSamples.shift();
 }
 
 function safeSetPointerCapture(event) {
@@ -922,6 +959,17 @@ function safeReleasePointerCapture(event) {
   }
 }
 
+function maybeUpdateTouchAimDuringSwipe(event) {
+  if (state.input.pointerType !== 'touch') return;
+  const rect = canvas.getBoundingClientRect();
+  const upwardDistance = state.input.pointerStartY - event.clientY;
+  if (!state.input.aimLocked && upwardDistance < rect.height * 0.08) {
+    updateAimFromPointer(event);
+  } else {
+    state.input.aimLocked = true;
+  }
+}
+
 function updateAimFromPointer(event) {
   const rect = canvas.getBoundingClientRect();
   const normalized = clamp((event.clientX - rect.left) / rect.width, 0, 1);
@@ -935,28 +983,66 @@ function isUiPointerTarget(target) {
   return Boolean(target?.closest?.('#menu, button, a, input, select, textarea'));
 }
 
-function updateHookFromPointer(event) {
+function updateSpinPreviewFromPointer(event) {
   const rect = canvas.getBoundingClientRect();
   const dragScale = state.input.pointerType === 'touch' ? 0.3 : 0.22;
   const drag = (event.clientX - state.input.pointerStartX) / Math.max(1, rect.width * dragScale);
   const hookLimit = state.input.pointerType === 'touch' ? 0.68 : HOOK_LIMIT;
-  state.hook = clamp(drag, -hookLimit, hookLimit);
+  state.spinAxis = clamp(drag, -hookLimit, hookLimit);
+  state.hook = state.spinAxis;
   hudDirty = true;
 }
 
-function applyTouchSwipePower(event) {
-  if (state.input.pointerType === 'mouse') return;
+function finalizePointerRelease(event) {
   const rect = canvas.getBoundingClientRect();
-  const upwardDistance = state.input.pointerStartY - event.clientY;
-  const elapsed = Math.max(90, performance.now() - state.input.pointerStartTime);
-  const upwardVelocity = Math.max(0, upwardDistance / elapsed) * 1000;
-  const distancePower = clamp(upwardDistance / Math.max(1, rect.height * 0.24), 0, 1);
-  const velocityPower = clamp(upwardVelocity / 1350, 0, 1);
-  const swipePower = clamp(distancePower * 0.5 + velocityPower * 0.5, 0, 1);
-  if (swipePower > 0.08) {
-    state.power = clamp(0.14 + swipePower * 0.86, 0.14, MAX_POWER);
-    hudDirty = true;
+  const samples = state.input.pointerSamples.length >= 2
+    ? state.input.pointerSamples
+    : [{ x: state.input.pointerStartX, y: state.input.pointerStartY, t: state.input.pointerStartTime }, { x: event.clientX, y: event.clientY, t: performance.now() }];
+  const first = samples[0];
+  const last = samples[samples.length - 1];
+  const recent = samples.find((sample) => last.t - sample.t <= 180) || first;
+  const dx = last.x - recent.x;
+  const dy = recent.y - last.y;
+  const totalDx = last.x - first.x;
+  const totalDy = first.y - last.y;
+  const elapsed = Math.max(70, last.t - recent.t);
+  const velocity = Math.hypot(dx, dy) / elapsed * 1000;
+  const upwardness = clamp(dy / Math.max(1, Math.hypot(dx, dy)), 0, 1);
+  const velocityPower = clamp((velocity - 260) / 1350, 0, 1);
+  const distancePower = clamp(totalDy / Math.max(1, rect.height * 0.28), 0, 1);
+
+  const mid = samples[Math.floor(samples.length / 2)] || first;
+  const midT = clamp((mid.t - first.t) / Math.max(1, last.t - first.t), 0, 1);
+  const lineMidX = first.x + (last.x - first.x) * midT;
+  const curve = (mid.x - lineMidX) / Math.max(1, rect.width * 0.16);
+  const curveAmount = Math.abs(curve);
+  const flickSpin = totalDx / Math.max(1, rect.width * 0.24);
+  let spin = clamp(flickSpin + curve * 0.42, -HOOK_LIMIT, HOOK_LIMIT);
+  if (upwardness > 0.82 && Math.abs(spin) < 0.16 && curveAmount < 0.16) spin = 0;
+
+  const isTouch = state.input.pointerType === 'touch';
+  if (isTouch) {
+    const swipePower = clamp(distancePower * 0.48 + velocityPower * 0.52, 0, 1);
+    if (swipePower > 0.06) state.power = clamp(MIN_POWER + swipePower * (MAX_POWER - MIN_POWER), MIN_POWER, MAX_POWER);
+    spin = clamp(spin, -0.72, 0.72);
   }
+
+  const revFromSpin = Math.abs(spin) * 0.72;
+  const revFromCurve = curveAmount * 0.5;
+  const revFromSpeed = velocityPower * 0.22;
+  state.spinAxis = spin;
+  state.hook = spin;
+  state.revRate = clamp(revFromSpin + revFromCurve + revFromSpeed, 0, 1);
+  state.releaseFeedback = releaseFeedbackLabel(state.power, state.revRate, upwardness);
+  hudDirty = true;
+}
+
+function releaseFeedbackLabel(power, revRate, upwardness) {
+  if (power > 0.88 && upwardness > 0.74) return 'Clean release';
+  if (revRate > 0.62 && upwardness > 0.54) return 'Strong revs';
+  if (power < 0.36) return 'Soft roll';
+  if (upwardness < 0.45) return 'Pulled release';
+  return 'Good release';
 }
 
 function loop(time) {
@@ -1023,7 +1109,9 @@ function readGamepad() {
     state.aimX = clamp(state.aimX + stickX * 0.052, -LANE.width / 2 + 0.38, LANE.width / 2 - 0.38);
     state.aimAngle = clamp(state.aimAngle + stickX * 0.0016, -AIM_ANGLE_LIMIT, AIM_ANGLE_LIMIT);
     const hookAxis = Math.abs(pad.axes[2] || 0) > 0.18 ? pad.axes[2] : 0;
-    state.hook = clamp(state.hook + hookAxis * 0.018, -HOOK_LIMIT, HOOK_LIMIT);
+    state.spinAxis = clamp(state.spinAxis + hookAxis * 0.018, -HOOK_LIMIT, HOOK_LIMIT);
+    state.hook = state.spinAxis;
+    state.revRate = Math.max(state.revRate, Math.abs(state.spinAxis) * 0.68);
   }
   const chargeDown = Boolean(pad.buttons[0]?.pressed || pad.buttons[7]?.pressed);
   if (chargeDown && !state.input.controllerChargeWasDown) state.input.charge = true;
@@ -1043,29 +1131,35 @@ function updateAiming(dt) {
     state.aimX += aimSpeed * dt;
     state.aimAngle += angleSpeed * dt * 0.22;
   }
-  if (state.input.hookLeft) state.hook = clamp(state.hook - 1.45 * dt, -HOOK_LIMIT, HOOK_LIMIT);
-  if (state.input.hookRight) state.hook = clamp(state.hook + 1.45 * dt, -HOOK_LIMIT, HOOK_LIMIT);
+  if (state.input.hookLeft) state.spinAxis = clamp(state.spinAxis - 1.45 * dt, -HOOK_LIMIT, HOOK_LIMIT);
+  if (state.input.hookRight) state.spinAxis = clamp(state.spinAxis + 1.45 * dt, -HOOK_LIMIT, HOOK_LIMIT);
+  state.hook = state.spinAxis;
+  state.revRate = Math.abs(state.spinAxis) * 0.68;
   state.aimX = clamp(state.aimX, -LANE.width / 2 + 0.38, LANE.width / 2 - 0.38);
   state.aimAngle = clamp(state.aimAngle, -AIM_ANGLE_LIMIT, AIM_ANGLE_LIMIT);
 
   if (state.input.charge && !state.input.chargeWasDown) {
     state.mode = 'charging';
     state.charging = true;
-    state.power = Math.max(0.12, state.power);
+    state.powerPhase = 0;
+    state.power = MIN_POWER;
     hudDirty = true;
   }
   if (state.mode === 'charging' && state.input.charge) {
-    state.power += POWER_RATE * dt;
-    if (state.power > MAX_POWER) {
-      state.power = MAX_POWER - (state.power - MAX_POWER);
-    }
-    state.power = clamp(state.power, 0.05, MAX_POWER);
+    state.powerPhase += POWER_RATE * dt;
+    state.power = oscillatingPower(state.powerPhase);
     hudDirty = true;
   }
   if (state.mode === 'charging' && !state.input.charge && state.input.chargeWasDown) {
     launchBall();
   }
   state.input.chargeWasDown = state.input.charge;
+}
+
+function oscillatingPower(phase) {
+  const cycle = phase % 2;
+  const triangle = cycle <= 1 ? cycle : 2 - cycle;
+  return MIN_POWER + triangle * (MAX_POWER - MIN_POWER);
 }
 
 function launchBall() {
@@ -1083,13 +1177,18 @@ function launchBall() {
   state.guttered = false;
   ballMesh.visible = true;
   if (returnBallMesh) returnBallMesh.visible = false;
-  const speed = THREE.MathUtils.lerp(12, 24, state.power) * ball.speed;
-  const side = Math.sin(state.aimAngle) * speed * 0.46;
-  const forward = -Math.cos(state.aimAngle) * speed;
+  if (!state.releaseFeedback) state.releaseFeedback = releaseFeedbackLabel(state.power, state.revRate, 0.75);
+  toast(state.releaseFeedback);
+  const releaseNoise = (Math.random() - 0.5) * (0.018 + (1 - ball.control) * 0.018);
+  const releaseAngle = clamp(state.aimAngle + releaseNoise, -AIM_ANGLE_LIMIT, AIM_ANGLE_LIMIT);
+  const speed = THREE.MathUtils.lerp(12, 24, state.power) * ball.speed * THREE.MathUtils.lerp(0.985, 1.015, Math.random());
+  const side = Math.sin(releaseAngle) * speed * 0.46;
+  const forward = -Math.cos(releaseAngle) * speed;
+  const revs = state.revRate * ball.hook;
+  const spin = state.spinAxis * revs;
   ballBody.setLinvel({ x: side, y: 0, z: forward }, true);
-  ballBody.setAngvel({ x: -speed * 1.7, y: state.hook * 5.2, z: side * 1.2 }, true);
-  const torque = state.hook * ball.hook * 1.55;
-  ballBody.applyTorqueImpulse({ x: 0, y: torque, z: -torque * 0.22 }, true);
+  ballBody.setAngvel({ x: -speed * 1.55, y: spin * 8.2, z: side * 0.95 }, true);
+  ballBody.applyTorqueImpulse({ x: 0, y: spin * 1.1, z: -spin * 0.18 }, true);
   hudDirty = true;
 }
 
@@ -1103,13 +1202,22 @@ function updateRolling(dt) {
   const ball = selectedBall();
   const pos = ballBody.translation();
   const vel = ballBody.linvel();
+  const ang = ballBody.angvel();
   const laneProgress = clamp((LANE.startZ - pos.z) / (LANE.startZ - LANE.pinZ), 0, 1);
-  const oil = 1 - smoothstep(0.1, 0.72, laneProgress);
-  const backendGrip = smoothstep(0.52, 1, laneProgress);
-  const hookForce = state.hook * ball.hook * (0.035 + backendGrip * 0.13 - oil * 0.025);
+  const oil = 1 - smoothstep(0, OIL_BREAKPOINT, laneProgress);
+  const backendGrip = smoothstep(OIL_BREAKPOINT, 1, laneProgress);
+  const speed = Math.max(0.1, Math.hypot(vel.x, vel.z));
+  const revs = Math.abs(ang.y);
+  const speedHookScale = clamp(14 / speed, 0.45, 1.55);
+  const revHookScale = clamp(revs / 6.2, 0, 1.5);
+  const laneGrip = 0.04 + backendGrip * 0.82 + (1 - oil) * 0.12;
+  const hookForce = ang.y * ball.hook * laneGrip * speedHookScale * revHookScale * 0.014;
   if (pos.z < LANE.startZ - 1 && Math.abs(pos.x) < LANE.gutterX - 0.35) {
     ballBody.applyImpulse({ x: hookForce, y: 0, z: 0 }, true);
   }
+  const revDecay = Math.max(0, 1 - dt * (0.1 + backendGrip * 0.52 + speed * 0.002));
+  ballBody.setAngvel({ x: ang.x, y: ang.y * revDecay, z: ang.z }, true);
+  state.revRate = clamp(Math.abs(ang.y) / 8.2, 0, 1);
   updateGutterState(pos, vel);
   if (state.guttered) {
     state.currentPinfall = 0;
@@ -1670,6 +1778,11 @@ function resetForNextRoll(firstReset) {
   state.launched = false;
   state.charging = false;
   state.power = 0;
+  state.powerPhase = 0;
+  state.spinAxis = 0;
+  state.hook = 0;
+  state.revRate = 0;
+  state.releaseFeedback = '';
   state.rollTime = 0;
   state.settleTime = 0;
   state.currentPinfall = 0;
@@ -1679,6 +1792,7 @@ function resetForNextRoll(firstReset) {
   ballMesh.visible = true;
   if (returnBallMesh) returnBallMesh.visible = false;
   state.input.chargeWasDown = false;
+  state.input.aimLocked = false;
   hudDirty = true;
 }
 
@@ -1811,14 +1925,30 @@ function updateCamera(dt) {
 function updateHelpers() {
   const visible = state.mode === 'aim' || state.mode === 'charging';
   aimLine.visible = visible;
+  if (pocketHighlight) pocketHighlight.visible = visible;
   powerRing.visible = visible || state.mode === 'rolling' || state.mode === 'settling';
   aimLine.position.set(state.aimX, 0.08, LANE.startZ - 0.4);
   aimLine.rotation.y = state.aimAngle;
-  const end = trajectoryLine.geometry.attributes.position;
-  const hookBend = state.hook * selectedBall().hook * 1.4;
-  end.setXYZ(0, 0, 0.1, 0);
-  end.setXYZ(1, hookBend, 0.1, -6.4);
-  end.needsUpdate = true;
+  const points = trajectoryLine.geometry.attributes.position;
+  const ball = selectedBall();
+  const projectedSpin = state.spinAxis * ball.hook * Math.max(0.25, state.revRate || Math.abs(state.spinAxis) * 0.55);
+  for (let i = 0; i < points.count; i += 1) {
+    const t = i / (points.count - 1);
+    const z = -t * 9.6;
+    const delayedHook = Math.max(0, (t - 0.56) / 0.44);
+    const x = projectedSpin * delayedHook * delayedHook * 1.55;
+    points.setXYZ(i, x, 0.1, z);
+  }
+  points.needsUpdate = true;
+  if (pocketHighlight) {
+    pocketHighlight.children.forEach((pocket, index) => {
+      const sign = index === 0 ? -1 : 1;
+      const pocketBias = state.spinAxis || state.aimAngle;
+      const active = Math.abs(pocketBias) < 0.04 || Math.sign(pocketBias) === sign;
+      pocket.material.opacity = active ? 0.32 : 0.11;
+      pocket.scale.setScalar(active ? 1.08 : 0.86);
+    });
+  }
   powerRing.position.copy(ballMesh.position);
   const scale = 0.72 + state.power * 0.58;
   powerRing.scale.set(scale, scale, scale);
@@ -1860,11 +1990,12 @@ function renderHud() {
     </div>
     <button type="button" class="drawer-scrim ${state.ui.drawerOpen ? 'open' : ''}" data-action="drawerClose" aria-label="Close menu"></button>
     <section class="shot panel ${state.ui.shotPanelOpen ? 'open' : ''}">
-      <h2>${shotLabel()}</h2>
-      <p class="shot-hint">Keyboard: A/D aim, Q/E hook, hold Space. Touch: touch lane to aim, drag sideways for hook, swipe up to set speed and release.</p>
+      <h2>${shotLabel()}${state.releaseFeedback ? ` <span>${escapeHtml(state.releaseFeedback)}</span>` : ''}</h2>
+      <p class="shot-hint">Desktop: move mouse to aim, hold for timing, flick up or up-left/right to release spin. Touch: drag to line up, swipe up with curve for revs.</p>
       <div class="meters">
         ${renderMeter('Power', state.power)}
-        ${renderMeter('Hook', (state.hook + 1) / 2)}
+        ${renderMeter('Spin', (state.spinAxis + 1) / 2)}
+        ${renderMeter('Revs', state.revRate)}
       </div>
     </section>
     <div class="toast ${state.message ? 'visible' : ''}">${escapeHtml(state.message)}</div>
@@ -2042,7 +2173,7 @@ function showMenu() {
       <div class="menu-grid">
         <div>
           <h1>Strike Lab Bowling</h1>
-          <p class="lead">Line up, charge the release, shape the hook, and build a bowler over repeat games. Keyboard: arrows or A/D, Q/E hook, hold Space. Touch: aim on the lane, drag sideways for hook, swipe up to set speed and release. Controller: left stick, right stick, A or trigger.</p>
+          <p class="lead">Line up, time the release, shape delayed hook, and build a bowler over repeat games. Keyboard: arrows or A/D, Q/E spin, hold Space. Mouse: move to aim, hold, then flick up or up-left/right. Touch: drag to line up, swipe up with curve for revs.</p>
           <div class="mode-grid">
             <article class="mode-card">
               <h3>Career Game</h3>
@@ -2386,6 +2517,9 @@ function renderGameToText() {
     power: round(state.power),
     aimX: round(state.aimX),
     hook: round(state.hook),
+    spinAxis: round(state.spinAxis),
+    revRate: round(state.revRate),
+    releaseFeedback: state.releaseFeedback,
     guttered: state.guttered,
     practice: {
       shots: state.practice.shots,
@@ -2403,8 +2537,8 @@ function renderGameToText() {
       duration: round(state.returnDuration),
     },
     controls: {
-      keyboard: 'A/D or arrows aim; Q/E hook; hold and release Space to bowl.',
-      mouse: 'Move over lane to aim; hold left button to charge; drag sideways for hook; release to bowl. Touch can swipe up for power.',
+      keyboard: 'A/D or arrows aim; Q/E spin axis; hold and release Space to bowl.',
+      mouse: 'Move over lane to aim; hold left button for timing; release with an up, up-left, or up-right flick for spin and revs.',
       controller: 'Left stick aims; right stick sets hook; A or trigger charges and releases.',
     },
     ball: {
